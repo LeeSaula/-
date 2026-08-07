@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Шарики-цветочки</title>
+    <title>Цветовая атака</title>
     <script src="https://yandex.ru/games/sdk/v2/sdk.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
@@ -60,49 +60,119 @@
         .btn:active { transform: scale(0.94); box-shadow: 0 1px 0 #a02040; }
         #restartBtn { display: none; background: #1dd1a1; box-shadow: 0 4px 0 #0f8b6d; }
         #info { color: #aaa; font-size: 14px; text-align: center; margin-top: 8px; }
+        #loader {
+            color: #fff;
+            text-align: center;
+            padding: 20px;
+            font-size: 18px;
+        }
+        #comboDisplay {
+            position: absolute;
+            top: 70px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #ffd700;
+            font-size: 28px;
+            font-weight: bold;
+            text-shadow: 0 0 20px rgba(255, 215, 0, 0.8);
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+        }
+        #gameWrap { position: relative; }
     </style>
 </head>
 <body>
 
 <div id="gameWrap">
-    <canvas id="gameCanvas" width="600" height="600"></canvas>
-    <div id="ui">
+    <div id="loader">Загрузка игры...</div>
+    <div id="comboDisplay">🔥 x2</div>
+    <canvas id="gameCanvas" width="600" height="600" style="display: none;"></canvas>
+    <div id="ui" style="display: none;">
         <span>🏆 <span id="scoreDisplay">0</span></span>
         <span>🔥 <span id="bestDisplay">0</span></span>
         <button class="btn" id="shareBtn">📤</button>
     </div>
-    <button class="btn" id="restartBtn">🔁 Играть снова</button>
-    <div id="info">Кликай по шарикам цвета рамки</div>
+    <button class="btn" id="restartBtn" style="display: none;">🔁 Играть снова</button>
+    <div id="info" style="display: none;">Кликай по шарикам цвета рамки</div>
 </div>
 
 <script>
+    // ============================================================
+    // 1. ИНИЦИАЛИЗАЦИЯ SDK И ЗАПУСК ИГРЫ
+    // ============================================================
+    let ysdk = null;
+    let gameStarted = false;
+
+    async function initYandexSDK() {
+        try {
+            ysdk = await YaGames.init();
+            console.log('SDK Яндекс Игр инициализирован!');
+            document.getElementById('loader').style.display = 'none';
+            document.getElementById('gameCanvas').style.display = 'block';
+            document.getElementById('ui').style.display = 'flex';
+            document.getElementById('info').style.display = 'block';
+            if (!gameStarted) {
+                startGame();
+                gameStarted = true;
+            }
+        } catch (error) {
+            console.error('Ошибка инициализации SDK:', error);
+            document.getElementById('loader').textContent = 'Игра без рекламы';
+            setTimeout(() => {
+                document.getElementById('loader').style.display = 'none';
+                document.getElementById('gameCanvas').style.display = 'block';
+                document.getElementById('ui').style.display = 'flex';
+                document.getElementById('info').style.display = 'block';
+                if (!gameStarted) {
+                    startGame();
+                    gameStarted = true;
+                }
+            }, 1000);
+        }
+    }
+
+    initYandexSDK();
+
+    // ============================================================
+    // 2. ИГРОВАЯ ЛОГИКА С КОМБО И ЗОЛОТЫМ ШАРИКОМ
+    // ============================================================
     const canvas = document.getElementById('gameCanvas');
     const ctx = canvas.getContext('2d');
     const scoreSpan = document.getElementById('scoreDisplay');
     const bestSpan = document.getElementById('bestDisplay');
     const restartBtn = document.getElementById('restartBtn');
+    const comboDisplay = document.getElementById('comboDisplay');
 
     const W = 600, H = 600;
     let balls = [];
+    let particles = []; // для анимации взрыва
     let playerColor = 0;
     let score = 0;
     let best = parseInt(localStorage.getItem('ballGameBest')) || 0;
     let gameOver = false;
     let frameId = null;
-    const MAX_BALLS = 40;
+    let combo = 0; // счётчик комбо
+    let maxCombo = 0;
+    const MAX_BALLS = 45;
     const COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f'];
     const LIGHT_COLORS = ['#ff6b6b', '#6bb5ff', '#6bff8a', '#ffe66b'];
+    const GOLD_COLOR = '#ffd700';
 
     bestSpan.textContent = best;
 
-    function spawnBall(forcedColor = null) {
+    // ============================================================
+    // ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+    // ============================================================
+    function spawnBall(forcedColor = null, isGold = false) {
         if (balls.length >= MAX_BALLS) return;
-        const radius = 22 + Math.random() * 16;
+        const radius = isGold ? 20 : 22 + Math.random() * 16;
         let colorIdx;
-        if (forcedColor !== null) {
+        if (isGold) {
+            colorIdx = -1; // золотой
+        } else if (forcedColor !== null) {
             colorIdx = forcedColor;
         } else {
-            // 70% шанс, что будет цвет игрока, чтобы шарики не кончались
             if (Math.random() < 0.7) {
                 colorIdx = playerColor;
             } else {
@@ -115,32 +185,77 @@
         const y = radius + Math.random() * (H - radius * 2);
         const vx = (Math.random() - 0.5) * 1.8;
         const vy = (Math.random() - 0.5) * 1.8;
-        balls.push({ x, y, radius, vx, vy, color: colorIdx });
+        balls.push({ x, y, radius, vx, vy, color: colorIdx, isGold });
     }
 
-    function initGame() {
-        balls = [];
-        score = 0;
-        gameOver = false;
-        restartBtn.style.display = 'none';
-        playerColor = Math.floor(Math.random() * COLORS.length);
-        // Стартуем с 12 шариками, ИЗ НИХ 6 ТОЧНО ЦВЕТА ИГРОКА
-        for (let i = 0; i < 6; i++) spawnBall(playerColor);
-        for (let i = 0; i < 6; i++) spawnBall(null);
-        updateScore();
-    }
-
-    function updateScore() {
-        scoreSpan.textContent = score;
-        if (score > best) {
-            best = score;
-            localStorage.setItem('ballGameBest', best);
-            bestSpan.textContent = best;
+    function spawnGoldBall() {
+        // Шанс появления золотого: 8% после каждого клика
+        if (Math.random() < 0.08 && balls.length < MAX_BALLS - 1) {
+            spawnBall(null, true);
         }
     }
 
+    function createExplosion(x, y, color) {
+        for (let i = 0; i < 20; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 2 + Math.random() * 4;
+            const size = 4 + Math.random() * 8;
+            const hue = color === 'gold' ? 45 : Math.floor(Math.random() * 360);
+            particles.push({
+                x, y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                life: 1,
+                size,
+                color: color === 'gold' ? '#ffd700' : `hsl(${hue}, 100%, 60%)`
+            });
+        }
+    }
+
+    function showCombo() {
+        if (combo >= 2) {
+            const multiplier = combo >= 5 ? 'x5' : combo >= 3 ? 'x3' : 'x2';
+            comboDisplay.textContent = `🔥 ${multiplier}`;
+            comboDisplay.style.opacity = 1;
+            comboDisplay.style.color = combo >= 5 ? '#ff4500' : combo >= 3 ? '#ff8c00' : '#ffd700';
+            setTimeout(() => {
+                comboDisplay.style.opacity = 0;
+            }, 800);
+        }
+    }
+
+    // ============================================================
+    // 3. ФУНКЦИЯ ПОКАЗА РЕКЛАМЫ
+    // ============================================================
+    function showInterstitialAd() {
+        return new Promise((resolve) => {
+            if (!ysdk) {
+                console.log('SDK нет, пропускаем рекламу');
+                resolve(false);
+                return;
+            }
+            ysdk.adv.showFullscreenAdv({
+                callbacks: {
+                    onOpen: () => console.log('Реклама открыта'),
+                    onClose: (wasShown) => {
+                        console.log(wasShown ? 'Реклама показана и закрыта' : 'Реклама не показана');
+                        resolve(wasShown);
+                    },
+                    onError: (error) => {
+                        console.error('Ошибка рекламы:', error);
+                        resolve(false);
+                    }
+                }
+            });
+        });
+    }
+
+    // ============================================================
+    // 4. ОБРАБОТКА КЛИКА (С КОМБО И ЗОЛОТЫМ)
+    // ============================================================
     function handleClick(e) {
         if (gameOver) return;
+        
         const rect = canvas.getBoundingClientRect();
         const scaleX = W / rect.width;
         const scaleY = H / rect.height;
@@ -154,30 +269,61 @@
             const b = balls[i];
             const dx = mx - b.x, dy = my - b.y;
             if (dx * dx + dy * dy < b.radius * b.radius) {
+                // === ЗОЛОТОЙ ШАРИК ===
+                if (b.isGold) {
+                    balls.splice(i, 1);
+                    score += 5;
+                    createExplosion(b.x, b.y, 'gold');
+                    spawnGoldBall();
+                    updateScore();
+                    combo++;
+                    maxCombo = Math.max(maxCombo, combo);
+                    showCombo();
+                    hit = true;
+                    break;
+                }
+                
+                // === ОБЫЧНЫЙ ШАРИК ===
                 if (b.color === playerColor) {
                     balls.splice(i, 1);
-                    score++;
-                    updateScore();
-                    // Вместо удалённого — 2 новых, один точно цвета игрока
+                    // Очки с учётом комбо
+                    let points = 1;
+                    if (combo >= 5) points = 5;
+                    else if (combo >= 3) points = 3;
+                    else if (combo >= 2) points = 2;
+                    
+                    score += points;
+                    createExplosion(b.x, b.y, 'normal');
                     spawnBall(playerColor);
                     spawnBall(null);
+                    spawnGoldBall(); // шанс появления золотого
+                    updateScore();
+                    combo++;
+                    maxCombo = Math.max(maxCombo, combo);
+                    showCombo();
                     hit = true;
                     break;
                 } else {
+                    // === ПРОИГРЫШ ===
                     gameOver = true;
                     restartBtn.style.display = 'inline-block';
-                    if (typeof Ya !== 'undefined' && Ya.showInterstitial) {
-                        Ya.showInterstitial().catch(() => {});
-                    } else {
-                        console.log('Реклама (заглушка)');
-                    }
+                    combo = 0;
+                    showInterstitialAd().then(() => {});
                     return;
                 }
             }
         }
-        // Если клик мимо — ничего, но для удобства можно подсказать
+        
+        // Если клик мимо — сбрасываем комбо
+        if (!hit && !gameOver) {
+            combo = 0;
+            comboDisplay.style.opacity = 0;
+        }
     }
 
+    // ============================================================
+    // 5. ФИЗИКА, ОТРИСОВКА, ОБНОВЛЕНИЕ
+    // ============================================================
     function updateBalls() {
         for (let b of balls) {
             b.x += b.vx;
@@ -193,42 +339,94 @@
             const sp = Math.sqrt(b.vx*b.vx + b.vy*b.vy);
             if (sp > 2.8) { b.vx = (b.vx/sp)*2.8; b.vy = (b.vy/sp)*2.8; }
         }
-        if (balls.length < 10 && !gameOver) {
+        if (balls.length < 12 && !gameOver) {
             spawnBall(playerColor);
             spawnBall(null);
+        }
+        
+        // Обновление частиц
+        for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life -= 0.02;
+            p.vy += 0.05;
+            if (p.life <= 0) particles.splice(i, 1);
         }
     }
 
     function draw() {
         ctx.clearRect(0, 0, W, H);
+        
+        // Шарики
         for (let b of balls) {
-            const grad = ctx.createRadialGradient(b.x-6, b.y-6, 4, b.x, b.y, b.radius);
-            grad.addColorStop(0, LIGHT_COLORS[b.color]);
-            grad.addColorStop(1, COLORS[b.color]);
+            if (b.isGold) {
+                // Золотой шарик — сияет
+                const grad = ctx.createRadialGradient(b.x-6, b.y-6, 4, b.x, b.y, b.radius);
+                grad.addColorStop(0, '#fff5b0');
+                grad.addColorStop(0.6, GOLD_COLOR);
+                grad.addColorStop(1, '#b8860b');
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.radius, 0, Math.PI*2);
+                ctx.fillStyle = grad;
+                ctx.shadowColor = 'rgba(255, 215, 0, 0.8)';
+                ctx.shadowBlur = 20;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                // Звезда внутри
+                ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                ctx.font = `${b.radius * 1.2}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('⭐', b.x, b.y);
+            } else {
+                const grad = ctx.createRadialGradient(b.x-6, b.y-6, 4, b.x, b.y, b.radius);
+                grad.addColorStop(0, LIGHT_COLORS[b.color]);
+                grad.addColorStop(1, COLORS[b.color]);
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.radius, 0, Math.PI*2);
+                ctx.fillStyle = grad;
+                ctx.shadowColor = 'rgba(0,0,0,0.3)';
+                ctx.shadowBlur = 12;
+                ctx.shadowOffsetX = 2;
+                ctx.shadowOffsetY = 2;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                // Блик
+                ctx.beginPath();
+                ctx.arc(b.x-5, b.y-6, 6, 0, Math.PI*2);
+                ctx.fillStyle = 'rgba(255,255,255,0.25)';
+                ctx.fill();
+            }
+        }
+        
+        // Частицы
+        for (let p of particles) {
+            ctx.globalAlpha = p.life;
             ctx.beginPath();
-            ctx.arc(b.x, b.y, b.radius, 0, Math.PI*2);
-            ctx.fillStyle = grad;
-            ctx.shadowColor = 'rgba(0,0,0,0.3)';
-            ctx.shadowBlur = 12;
-            ctx.shadowOffsetX = 2;
-            ctx.shadowOffsetY = 2;
-            ctx.fill();
-            ctx.shadowBlur = 0;
-            ctx.beginPath();
-            ctx.arc(b.x-5, b.y-6, 6, 0, Math.PI*2);
-            ctx.fillStyle = 'rgba(255,255,255,0.25)';
+            ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI*2);
+            ctx.fillStyle = p.color;
             ctx.fill();
         }
+        ctx.globalAlpha = 1;
+        
         // Рамка
         ctx.strokeStyle = COLORS[playerColor];
         ctx.lineWidth = 8;
         ctx.strokeRect(4, 4, W-8, H-8);
 
-        // Подпись цвета рамки
         ctx.fillStyle = 'rgba(255,255,255,0.7)';
         ctx.font = 'bold 18px Arial';
         ctx.textAlign = 'center';
         ctx.fillText('Цель: ' + COLORS[playerColor], W/2, 40);
+        
+        // Комбо на экране
+        if (combo >= 2) {
+            ctx.fillStyle = combo >= 5 ? '#ff4500' : combo >= 3 ? '#ff8c00' : '#ffd700';
+            ctx.font = 'bold 24px Arial';
+            ctx.textAlign = 'left';
+            ctx.fillText(`🔥 x${combo >= 5 ? 5 : combo >= 3 ? 3 : 2}`, 20, 80);
+        }
 
         if (gameOver) {
             ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -239,6 +437,10 @@
             ctx.fillText('💀', W/2, H/2-20);
             ctx.font = '24px Arial';
             ctx.fillText('Не тот цвет!', W/2, H/2+50);
+            if (maxCombo >= 2) {
+                ctx.font = '18px Arial';
+                ctx.fillText(`Макс. комбо: x${maxCombo}`, W/2, H/2+100);
+            }
         }
     }
 
@@ -248,33 +450,55 @@
         frameId = requestAnimationFrame(gameLoop);
     }
 
+    function initGame() {
+        balls = [];
+        particles = [];
+        score = 0;
+        combo = 0;
+        maxCombo = 0;
+        gameOver = false;
+        restartBtn.style.display = 'none';
+        playerColor = Math.floor(Math.random() * COLORS.length);
+        for (let i = 0; i < 6; i++) spawnBall(playerColor);
+        for (let i = 0; i < 6; i++) spawnBall(null);
+        updateScore();
+        comboDisplay.style.opacity = 0;
+    }
+
+    function updateScore() {
+        scoreSpan.textContent = score;
+        if (score > best) {
+            best = score;
+            localStorage.setItem('ballGameBest', best);
+            bestSpan.textContent = best;
+        }
+    }
+
     function startGame() {
         if (frameId) cancelAnimationFrame(frameId);
         initGame();
         gameLoop();
     }
 
+    // ============================================================
+    // 6. СОБЫТИЯ
+    // ============================================================
     canvas.addEventListener('click', handleClick);
     canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleClick(e); });
 
-    restartBtn.addEventListener('click', startGame);
+    restartBtn.addEventListener('click', () => {
+        startGame();
+    });
 
     document.getElementById('shareBtn').addEventListener('click', () => {
-        if (typeof Ya !== 'undefined' && Ya.share) {
-            Ya.share({ title: 'Мой рекорд в Шарики-цветочки: ' + best });
+        if (ysdk && ysdk.share) {
+            ysdk.share({ title: 'Мой рекорд в Цветовой атаке: ' + best });
         } else {
             alert('Поделитесь своим рекордом: ' + best);
         }
     });
 
-    startGame();
-
-    if (typeof Ya === 'undefined') {
-        window.Ya = {
-            showInterstitial: () => Promise.resolve(),
-            share: () => alert('Поделиться: ' + best)
-        };
-    }
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 </script>
 </body>
 </html>
