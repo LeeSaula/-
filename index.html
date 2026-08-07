@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Шарики-цветочки</title>
+    <script src="https://yandex.ru/games/sdk/v2/sdk.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            touch-action: manipulation;
+        }
+        #gameWrap {
+            background: #16213e;
+            border-radius: 24px;
+            padding: 16px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+            max-width: 500px;
+            width: 100%;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 1 / 1;
+            background: #0f3460;
+            border-radius: 16px;
+            touch-action: none;
+            cursor: pointer;
+        }
+        #ui {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 14px;
+            color: #eee;
+            font-weight: bold;
+            font-size: 18px;
+            padding: 0 6px;
+        }
+        #ui span { background: #0f3460; padding: 6px 18px; border-radius: 40px; }
+        .btn {
+            background: #e94560;
+            border: none;
+            color: #fff;
+            font-weight: bold;
+            font-size: 18px;
+            padding: 8px 24px;
+            border-radius: 40px;
+            cursor: pointer;
+            transition: 0.2s;
+            box-shadow: 0 4px 0 #a02040;
+        }
+        .btn:active { transform: scale(0.94); box-shadow: 0 1px 0 #a02040; }
+        #restartBtn { display: none; background: #1dd1a1; box-shadow: 0 4px 0 #0f8b6d; }
+        #info { color: #aaa; font-size: 14px; text-align: center; margin-top: 8px; }
+    </style>
+</head>
+<body>
+
+<div id="gameWrap">
+    <canvas id="gameCanvas" width="600" height="600"></canvas>
+    <div id="ui">
+        <span>🏆 <span id="scoreDisplay">0</span></span>
+        <span>🔥 <span id="bestDisplay">0</span></span>
+        <button class="btn" id="shareBtn">📤</button>
+    </div>
+    <button class="btn" id="restartBtn">🔁 Играть снова</button>
+    <div id="info">Кликай по шарикам цвета рамки</div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreSpan = document.getElementById('scoreDisplay');
+    const bestSpan = document.getElementById('bestDisplay');
+    const restartBtn = document.getElementById('restartBtn');
+
+    const W = 600, H = 600;
+    let balls = [];
+    let playerColor = 0;
+    let score = 0;
+    let best = parseInt(localStorage.getItem('ballGameBest')) || 0;
+    let gameOver = false;
+    let frameId = null;
+    const MAX_BALLS = 40;
+    const COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f'];
+    const LIGHT_COLORS = ['#ff6b6b', '#6bb5ff', '#6bff8a', '#ffe66b'];
+
+    bestSpan.textContent = best;
+
+    function spawnBall(forcedColor = null) {
+        if (balls.length >= MAX_BALLS) return;
+        const radius = 22 + Math.random() * 16;
+        let colorIdx;
+        if (forcedColor !== null) {
+            colorIdx = forcedColor;
+        } else {
+            // 70% шанс, что будет цвет игрока, чтобы шарики не кончались
+            if (Math.random() < 0.7) {
+                colorIdx = playerColor;
+            } else {
+                do {
+                    colorIdx = Math.floor(Math.random() * COLORS.length);
+                } while (colorIdx === playerColor);
+            }
+        }
+        const x = radius + Math.random() * (W - radius * 2);
+        const y = radius + Math.random() * (H - radius * 2);
+        const vx = (Math.random() - 0.5) * 1.8;
+        const vy = (Math.random() - 0.5) * 1.8;
+        balls.push({ x, y, radius, vx, vy, color: colorIdx });
+    }
+
+    function initGame() {
+        balls = [];
+        score = 0;
+        gameOver = false;
+        restartBtn.style.display = 'none';
+        playerColor = Math.floor(Math.random() * COLORS.length);
+        // Стартуем с 12 шариками, ИЗ НИХ 6 ТОЧНО ЦВЕТА ИГРОКА
+        for (let i = 0; i < 6; i++) spawnBall(playerColor);
+        for (let i = 0; i < 6; i++) spawnBall(null);
+        updateScore();
+    }
+
+    function updateScore() {
+        scoreSpan.textContent = score;
+        if (score > best) {
+            best = score;
+            localStorage.setItem('ballGameBest', best);
+            bestSpan.textContent = best;
+        }
+    }
+
+    function handleClick(e) {
+        if (gameOver) return;
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = W / rect.width;
+        const scaleY = H / rect.height;
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const mx = (clientX - rect.left) * scaleX;
+        const my = (clientY - rect.top) * scaleY;
+
+        let hit = false;
+        for (let i = balls.length - 1; i >= 0; i--) {
+            const b = balls[i];
+            const dx = mx - b.x, dy = my - b.y;
+            if (dx * dx + dy * dy < b.radius * b.radius) {
+                if (b.color === playerColor) {
+                    balls.splice(i, 1);
+                    score++;
+                    updateScore();
+                    // Вместо удалённого — 2 новых, один точно цвета игрока
+                    spawnBall(playerColor);
+                    spawnBall(null);
+                    hit = true;
+                    break;
+                } else {
+                    gameOver = true;
+                    restartBtn.style.display = 'inline-block';
+                    if (typeof Ya !== 'undefined' && Ya.showInterstitial) {
+                        Ya.showInterstitial().catch(() => {});
+                    } else {
+                        console.log('Реклама (заглушка)');
+                    }
+                    return;
+                }
+            }
+        }
+        // Если клик мимо — ничего, но для удобства можно подсказать
+    }
+
+    function updateBalls() {
+        for (let b of balls) {
+            b.x += b.vx;
+            b.y += b.vy;
+            if (b.x < b.radius || b.x > W - b.radius) b.vx *= -1;
+            if (b.y < b.radius || b.y > H - b.radius) b.vy *= -1;
+            const dx = W/2 - b.x, dy = H/2 - b.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            if (dist > 200) {
+                b.vx += dx * 0.002;
+                b.vy += dy * 0.002;
+            }
+            const sp = Math.sqrt(b.vx*b.vx + b.vy*b.vy);
+            if (sp > 2.8) { b.vx = (b.vx/sp)*2.8; b.vy = (b.vy/sp)*2.8; }
+        }
+        if (balls.length < 10 && !gameOver) {
+            spawnBall(playerColor);
+            spawnBall(null);
+        }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        for (let b of balls) {
+            const grad = ctx.createRadialGradient(b.x-6, b.y-6, 4, b.x, b.y, b.radius);
+            grad.addColorStop(0, LIGHT_COLORS[b.color]);
+            grad.addColorStop(1, COLORS[b.color]);
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.radius, 0, Math.PI*2);
+            ctx.fillStyle = grad;
+            ctx.shadowColor = 'rgba(0,0,0,0.3)';
+            ctx.shadowBlur = 12;
+            ctx.shadowOffsetX = 2;
+            ctx.shadowOffsetY = 2;
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.beginPath();
+            ctx.arc(b.x-5, b.y-6, 6, 0, Math.PI*2);
+            ctx.fillStyle = 'rgba(255,255,255,0.25)';
+            ctx.fill();
+        }
+        // Рамка
+        ctx.strokeStyle = COLORS[playerColor];
+        ctx.lineWidth = 8;
+        ctx.strokeRect(4, 4, W-8, H-8);
+
+        // Подпись цвета рамки
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.font = 'bold 18px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('Цель: ' + COLORS[playerColor], W/2, 40);
+
+        if (gameOver) {
+            ctx.fillStyle = 'rgba(0,0,0,0.55)';
+            ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 48px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('💀', W/2, H/2-20);
+            ctx.font = '24px Arial';
+            ctx.fillText('Не тот цвет!', W/2, H/2+50);
+        }
+    }
+
+    function gameLoop() {
+        if (!gameOver) updateBalls();
+        draw();
+        frameId = requestAnimationFrame(gameLoop);
+    }
+
+    function startGame() {
+        if (frameId) cancelAnimationFrame(frameId);
+        initGame();
+        gameLoop();
+    }
+
+    canvas.addEventListener('click', handleClick);
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleClick(e); });
+
+    restartBtn.addEventListener('click', startGame);
+
+    document.getElementById('shareBtn').addEventListener('click', () => {
+        if (typeof Ya !== 'undefined' && Ya.share) {
+            Ya.share({ title: 'Мой рекорд в Шарики-цветочки: ' + best });
+        } else {
+            alert('Поделитесь своим рекордом: ' + best);
+        }
+    });
+
+    startGame();
+
+    if (typeof Ya === 'undefined') {
+        window.Ya = {
+            showInterstitial: () => Promise.resolve(),
+            share: () => alert('Поделиться: ' + best)
+        };
+    }
+</script>
+</body>
+</html>
